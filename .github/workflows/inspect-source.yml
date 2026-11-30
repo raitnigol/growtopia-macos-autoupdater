@@ -29,4 +29,6 @@ jobs:
           persist-credentials: false
       - name: Install archive reader
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends 7zip
-      - run: /bin/bash scripts/check_official_download_linux.sh
+      # Official website Location captured on 2026-11-30; the website itself
+      # returns 403 to the runner's datacenter IP. Logs include the inspected URL.
+      - run: /bin/bash scripts/check_official_download_linux.sh 'https://ubistatic-a.akamaihd.net/0098/018102026/Growtopia.dmg'
