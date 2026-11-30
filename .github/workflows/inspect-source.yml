@@ -7,6 +7,8 @@ on:
     paths:
       - Resources/core.sh
       - scripts/check_official_download_macos.sh
+      - scripts/check_official_download_linux.sh
+      - scripts/inspect_dmg_version.py
       - .github/workflows/inspect-source.yml
 
 permissions:
@@ -19,10 +21,12 @@ concurrency:
 jobs:
   inspect:
     name: Inspect website bundle without installing or launching it
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: /bin/bash scripts/check_official_download_macos.sh
+      - name: Install archive reader
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends 7zip
+      - run: /bin/bash scripts/check_official_download_linux.sh
