@@ -1,0 +1,54 @@
+name: Build and release on Intel Mac
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-intel.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intel-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_release:
+    name: Test, build and publish universal application on Intel Mac
+    if: github.repository == 'raitnigol/growtopia-macos-autoupdater' && github.ref == 'refs/heads/main'
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Run worker, installer, source and release-script checks
+        env:
+          GROWTOPIA_TEST_BASH: /bin/bash
+        run: |
+          python3 scripts/build_macos.py --validate-only
+          python3 -m unittest discover -s tests -v
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
+          node --check Resources/ui.js
+          node tests/test_ui_model.cjs
+      - name: Build and ad-hoc sign both native architectures
+        run: python3 scripts/build_macos.py --commit "$GITHUB_SHA"
+      - name: Open and close the actual packaged AppKit interface
+        run: python3 scripts/smoke_test_macos.py
+      - name: Verify the release archive checksum
+        working-directory: dist
+        run: shasum -a 256 -c SHA256SUMS
+      - name: Publish verified assets if this version does not already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_release.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
