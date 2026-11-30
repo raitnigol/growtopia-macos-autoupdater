@@ -24,6 +24,13 @@ def bundle_info(archive):
     if len(matches) != 1:
         raise RuntimeError('Multiple Growtopia bundle plists found')
     content = subprocess.check_output([sevenzip, 'x', '-so', str(archive), matches[0]], stderr=subprocess.DEVNULL)
+    # HFS archive extraction can append fork/padding data after the XML
+    # document. Read the complete plist document, not any following bytes.
+    closing = content.find(b'</plist>')
+    if b'<?xml' in content[:64] and closing >= 0:
+        end = closing + len(b'</plist>')
+        print('Info.plist XML document bytes: '+str(end)+'; trailing archive bytes: '+str(len(content)-end))
+        content = content[:end]
     return plistlib.loads(content)
 
 
