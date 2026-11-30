@@ -191,27 +191,48 @@ probe_url() {
     while :; do
         allowed_url "$FETCH_URL" || return 1
         rc=0
+        # A failed connection must not reuse headers from an earlier attempt.
+        : > "$WORK/headers"
+        : > "$WORK/probe-error"
         if [[ "$method" = HEAD ]]; then
             code=$("$CURL" --disable --silent --show-error --head --proto '=https' --connect-timeout 12 --max-time 25 --max-filesize 1073741824 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' -D "$WORK/headers" -o /dev/null -w '%{http_code}' "$FETCH_URL") || rc=$?
         else
             # Close the output pipe after one byte as well as setting curl's
             # limit: older macOS curl only enforces that limit with a known size.
-            "$CURL" --disable --silent --show-error --range 0-0 --max-filesize 1 --proto '=https' --connect-timeout 12 --max-time 25 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' -D "$WORK/headers" -o - "$FETCH_URL" | /usr/bin/head -c 1 > "$WORK/probe-byte" || rc=$?
+            LC_ALL=C "$CURL" --disable --silent --show-error --range 0-0 --max-filesize 1 --proto '=https' --connect-timeout 12 --max-time 25 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' -D "$WORK/headers" -o - "$FETCH_URL" 2> "$WORK/probe-error" | /usr/bin/head -c 1 > "$WORK/probe-byte" || rc=$?
+            /bin/cat "$WORK/probe-error" >&2
             code=$(/usr/bin/awk '/^HTTP\// {code=$2} END {print code}' "$WORK/headers")
         fi
         printf 'Source %s: %s %s -> HTTP %s, curl %s\n' "$SOURCE" "$method" "$FETCH_URL" "$code" "$rc"
-        # A Range-ignoring response can hit the size limit or closed byte pipe.
-        [[ "$rc" = 0 || ( "$method" = GET && ( "$rc" = 63 || "$rc" = 23 ) && "$code" = 200 ) ]] || return 1
+        # A redirect's Location header is enough to navigate. Its response body
+        # may exceed our byte limit (including macOS curl exit 56); do not reject
+        # that valid navigation just because the unused body was interrupted.
         case "$code" in
-            200) break ;;
-            206) [[ "$method" = GET ]] || return 1; break ;;
             301|302|303|307|308)
                 count=$((count + 1)); [[ "$count" -le 5 ]] || return 1
                 location=$(header_value "$WORK/headers" location)
+                [[ -n "$location" ]] || return 1
                 if [[ "$location" = /* && "$location" != //* ]]; then
                     FETCH_URL="$(printf '%s' "$FETCH_URL" | /usr/bin/sed -E 's#^(https://[^/]+).*#\1#')$location"
                 else FETCH_URL="$location"; fi
-                ;;
+                allowed_url "$FETCH_URL" || { printf 'Blocked redirect outside official HTTPS hosts: %s\n' "$FETCH_URL"; return 1; }
+                printf 'Following official redirect: %s\n' "$FETCH_URL"
+                cancel_check
+                continue ;;
+        esac
+        # For final HTTP 200 responses, ignore only an intentional size limit
+        # or closed byte pipe. A generic curl 56 receive failure is not success.
+        if [[ "$rc" != 0 ]]; then
+            [[ "$method" = GET && "$code" = 200 ]] || return 1
+            case "$rc" in
+                23|63) ;;
+                56) /usr/bin/grep -q 'Maximum file size exceeded' "$WORK/probe-error" || return 1 ;;
+                *) return 1 ;;
+            esac
+        fi
+        case "$code" in
+            200) break ;;
+            206) [[ "$method" = GET ]] || return 1; break ;;
             *) return 1 ;;
         esac
     done
@@ -601,7 +622,7 @@ main() {
     [[ ! -L "$STATE" ]] || fail 'Launcher settings folder must not be a symbolic link.'
     acquire_lock
     WORK=$(mktemp -d "${TMPDIR:-/tmp/}gtlauncher.XXXXXX")
-    printf '\nGrowtopia Launcher 2.0 - %s - %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$MODE"
+    printf '\nGrowtopia Launcher 2.1.2 - %s - %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$MODE"
     load_config
     recover_transaction
     write_info

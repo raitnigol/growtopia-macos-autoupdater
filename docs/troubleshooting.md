@@ -48,6 +48,8 @@ Use the launcher's **Launch Installed** or **Update & Play** control to open the
 
 Version 2.1.1 retries the canonical URL when a cache-busting query fails, then uses a bounded one-byte GET probe if HEAD is rejected. Redirects remain restricted to the configured official HTTPS hosts. If that source still fails, it tries the other official source automatically.
 
+Version 2.1.2 fixes a v2.1.1 error where GET returned HTTP 302 with curl 56 (Maximum file size exceeded): the launcher now follows a permitted Location header even when the unused redirect body was stopped by the probe limit. The redirect destination appears in Open Log.
+
 The source menu is your saved preference; automatic fallback does not overwrite it. The Official Download card identifies the source actually checked. Open Log includes the URL, method, HTTP status and curl exit code for each attempt. A source change takes effect on the next update action.
 
 **Launch Installed** opens the managed game without contacting the download server. It cannot make an old client acceptable to the game server.

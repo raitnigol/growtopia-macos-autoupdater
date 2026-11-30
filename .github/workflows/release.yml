@@ -87,6 +87,10 @@ jobs:
         run: python3 scripts/build_macos.py --commit "$GITHUB_SHA"
       - name: Open and close the packaged AppKit UI without installing or launching the game
         run: python3 scripts/smoke_test_macos.py
+      - name: Inspect live official website bundle without installing or launching it
+        continue-on-error: true
+        timeout-minutes: 5
+        run: /bin/bash scripts/check_official_download_macos.sh
       - name: Verify packaged archive checksum
         working-directory: dist
         run: shasum -a 256 -c SHA256SUMS

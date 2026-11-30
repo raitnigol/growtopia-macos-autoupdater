@@ -100,6 +100,79 @@ printf 302
 ''')
         self.shell(mock+'SOURCE=website; if probe_remote; then exit 90; fi')
 
+    def test_macos_curl_56_on_redirect_body_follows_official_location(self):
+        # Exact sequence in the user's log: HEAD 502, GET 302 + curl 56.
+        mock = self.fake_curl(r'''url=${!#}; method=GET
+while [[ $# -gt 0 ]]; do
+ case "$1" in --head) method=HEAD ;; -D) headers=$2; shift ;; esac
+ shift
+done
+if [[ "$method" = HEAD ]]; then
+ printf 'HTTP/1.1 502 Bad Gateway\r\n\r\n' > "$headers"; printf 502
+elif [[ "$url" = https://growtopiagame.com/* ]]; then
+ printf 'HTTP/1.1 302 Found\r\nLocation: https://ubistatic-a.akamaihd.net/0098/test-current/Growtopia.dmg\r\nContent-Length: 200\r\n\r\n' > "$headers"
+ printf 'curl: (56) Maximum file size exceeded\n' >&2; exit 56
+elif [[ "$url" = https://ubistatic-a.akamaihd.net/0098/test-current/Growtopia.dmg ]]; then
+ printf 'HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/350000000\r\n\r\n' > "$headers"; printf x
+else exit 99
+fi
+''')
+        result = self.shell(mock+'''SOURCE=website
+probe_remote
+[[ "$FETCH_URL" = 'https://ubistatic-a.akamaihd.net/0098/test-current/Growtopia.dmg' ]]
+[[ "$REMOTE_LENGTH" = 350000000 ]]
+''')
+        self.assertIn('Following official redirect:', result.stdout)
+
+    def test_final_200_size_limit_curl_56_is_distinguished_from_receive_failure(self):
+        mock = self.fake_curl(r'''while [[ $# -gt 0 ]]; do
+ if [[ "$1" = -D ]]; then headers=$2; shift; fi
+ shift
+done
+printf 'HTTP/1.1 200 OK\r\nContent-Length: 340070658\r\n\r\n' > "$headers"
+printf '%s\n' "$GT_ERROR" >&2; exit 56
+''')
+        self.shell(mock+'''FETCH_URL=https://growtopiagame.com/Growtopia-mac.dmg
+export GT_ERROR='curl: (56) Maximum file size exceeded'
+probe_url GET
+export GT_ERROR='curl: (56) Recv failure: Connection reset by peer'
+if probe_url GET; then exit 90; fi
+''')
+
+    def test_redirect_size_limit_cannot_escape_host_allowlist(self):
+        mock = self.fake_curl(r'''while [[ $# -gt 0 ]]; do
+ if [[ "$1" = -D ]]; then headers=$2; shift; fi
+ shift
+done
+printf 'HTTP/1.1 302 Found\r\nLocation: https://evil.example/game.dmg\r\n\r\n' > "$headers"
+printf 'curl: (56) Maximum file size exceeded\n' >&2; exit 56
+''')
+        result = self.shell(mock+'''FETCH_URL=https://growtopiagame.com/Growtopia-mac.dmg
+if probe_url GET; then exit 90; fi
+''')
+        self.assertIn('Blocked redirect outside official HTTPS hosts', result.stdout)
+
+    def test_failed_request_cannot_reuse_previous_redirect_headers(self):
+        mock = self.fake_curl('exit 7\n')
+        (self.root/'work/headers').write_text('HTTP/1.1 302 Found\r\nLocation: https://growtopiagame.com/old\r\n\r\n')
+        result = self.shell(mock+'''FETCH_URL=https://growtopiagame.com/Growtopia-mac.dmg
+if probe_url GET; then exit 90; fi
+''')
+        self.assertNotIn('Following official redirect', result.stdout)
+
+    def test_redirect_loop_is_bounded_even_when_bodies_exceed_limit(self):
+        mock = self.fake_curl(r'''while [[ $# -gt 0 ]]; do
+ if [[ "$1" = -D ]]; then headers=$2; shift; fi
+ shift
+done
+printf 'HTTP/1.1 302 Found\r\nLocation: /loop\r\n\r\n' > "$headers"
+exit 56
+''')
+        result = self.shell(mock+'''FETCH_URL=https://growtopiagame.com/Growtopia-mac.dmg
+if probe_url GET; then exit 90; fi
+''')
+        self.assertEqual(result.stdout.count('Following official redirect'), 5)
+
     def test_inspection_falls_back_without_changing_saved_preference(self):
         self.shell('''SOURCE=website; PREFERRED_SOURCE=website
 write_setting source website

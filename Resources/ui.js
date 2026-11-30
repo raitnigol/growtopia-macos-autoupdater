@@ -1,7 +1,7 @@
 /* Native AppKit UI. Runs with macOS's built-in JavaScript for Automation. */
 ObjC.import('Cocoa');
 var GT = { task:null, runDir:null, logHandle:null, timer:null, controller:null, window:null, app:null, views:{}, mode:null, afterMode:null, pendingQuit:false, info:{}, resource:null, bundle:null, lastStatus:'', ready:false, smoke:false };
-var VERSION = '2.1.1';
+var VERSION = '2.1.2';
 function unbox(value) { try { return ObjC.unwrap(value); } catch (_) { return null; } }
 function nativeText(value) { return value === undefined || value === null ? '' : String(value); }
 function fm() { return $.NSFileManager.defaultManager; }
