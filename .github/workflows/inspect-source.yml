@@ -1,0 +1,28 @@
+name: Inspect official Mac download
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Resources/core.sh
+      - scripts/check_official_download_macos.sh
+      - .github/workflows/inspect-source.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    name: Inspect website bundle without installing or launching it
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: /bin/bash scripts/check_official_download_macos.sh
