@@ -15,6 +15,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  inspect_source:
+    name: Inspect official Mac download
+    runs-on: macos-15
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Inspect live website bundle without installing or launching it
+        run: /bin/bash scripts/check_official_download_macos.sh
+
   test:
     name: Checks (${{ matrix.runner }})
     strategy:
@@ -87,10 +99,6 @@ jobs:
         run: python3 scripts/build_macos.py --commit "$GITHUB_SHA"
       - name: Open and close the packaged AppKit UI without installing or launching the game
         run: python3 scripts/smoke_test_macos.py
-      - name: Inspect live official website bundle without installing or launching it
-        continue-on-error: true
-        timeout-minutes: 5
-        run: /bin/bash scripts/check_official_download_macos.sh
       - name: Verify packaged archive checksum
         working-directory: dist
         run: shasum -a 256 -c SHA256SUMS
