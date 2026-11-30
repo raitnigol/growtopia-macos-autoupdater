@@ -1,7 +1,7 @@
 /* Native AppKit UI. Runs with macOS's built-in JavaScript for Automation. */
 ObjC.import('Cocoa');
 var GT = { task:null, runDir:null, logHandle:null, timer:null, controller:null, window:null, app:null, views:{}, mode:null, afterMode:null, pendingQuit:false, info:{}, resource:null, bundle:null, lastStatus:'', ready:false, smoke:false };
-var VERSION = '2.1.0';
+var VERSION = '2.1.1';
 function unbox(value) { try { return ObjC.unwrap(value); } catch (_) { return null; } }
 function nativeText(value) { return value === undefined || value === null ? '' : String(value); }
 function fm() { return $.NSFileManager.defaultManager; }
@@ -60,13 +60,14 @@ function renderInfo(data) {
     if(i.downloadState==='changed')online='Download needs inspection';
     if(i.downloadState==='downloaded')online='Downloaded build inspected';
     if(i.downloadState==='unreachable')online='Source unavailable';
+    if(i.downloadState==='no-newer')online='No newer version obtained';
     GT.views.remote.stringValue=online;
     var remoteDetail=sourceLabel(i.source);
     if(i.downloadedVersion&&i.downloadState==='downloaded')remoteDetail+=' · Bundle '+i.downloadedVersion;
     else if(i.remoteSizeBytes)remoteDetail+=' · '+Math.round(Number(i.remoteSizeBytes)/1048576)+' MB';
     GT.views.remoteDetail.stringValue=remoteDetail;
     GT.views.remoteDate.stringValue=i.remoteLastModified?'Download modified: '+i.remoteLastModified:'Online game version appears only after downloading the bundle.';
-    GT.views.source.selectItemAtIndex(i.source==='website'?1:0);
+    GT.views.source.selectItemAtIndex((i.preferredSource||i.source)==='website'?1:0);
     GT.views.trust.state=i.trust==='official'?1:0;
     GT.views.checked.stringValue=i.lastCheck?'Last check: '+i.lastCheck:'Check for Updates inspects the source without downloading the game.';
     GT.views.target.stringValue='Game folder: '+(i.target||'Not selected');
@@ -130,7 +131,9 @@ function pollWorker() {
         else if(finishedMode==='install-launcher'){GT.selfCopied=true;renderInfo(lastInfo);setStatus('Launcher installed','Saved in your personal Applications folder. Use that copy for your Dock icon.');if(alert('Launcher installed','The application is in ~/Applications. Close this copy when finished, then open the installed one and add it to your Dock.','Show Applications','OK'))openPath(home()+'/Applications');}
         else if(!next){
             var messages={inspect:'Check complete',play:'Growtopia opened',update:'Game installation complete',fresh:'Fresh installation complete',launch:'Growtopia opened',restore:'Previous version restored','trust-official':'Growtopia-only trust enabled','trust-manual':'Normal macOS checks enabled','source-cdn':'Download source saved','source-website':'Download source saved','personal-target':'Personal game folder selected','cleanup-installers':'Installer cleanup complete'};
-            setStatus(messages[finishedMode]||'Done',GT.lastStatus||'Operation complete.');
+            var title=messages[finishedMode]||'Done';
+            if(['play','update','fresh'].indexOf(finishedMode)!==-1&&GT.info.downloadState==='no-newer')title='No newer version obtained';
+            setStatus(title,GT.lastStatus||'Operation complete.');
         }
         if(GT.pendingQuit){GT.app.terminate($());return;}
         if(result==='ok'&&!cancelled&&next)startMode(next);

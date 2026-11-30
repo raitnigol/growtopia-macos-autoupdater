@@ -29,11 +29,11 @@ See the [full installation and usage guide](docs/installation.md) for the trust 
 
 | Control | Action |
 | --- | --- |
-| **Check for Updates** | Checks the selected official download's headers without downloading the full game. |
-| **Install & Play / Update & Play** | Checks the source, downloads and installs when needed, then opens Growtopia. |
+| **Check for Updates** | Checks the preferred official source, with a bounded GET probe and the other source as fallbacks; does not download the full game. |
+| **Install & Play / Update & Play** | Tries the other official source if the preferred one fails or supplies no newer version; installs a confirmed version increase, then opens Growtopia. |
 | **Launch Installed** | Opens the managed copy without an update check. |
 | **Cancel** | Requests cancellation after a safe step. A replacement already being committed may finish. |
-| **Download source** | Selects the in-game Ubisoft CDN or official website beta source. The next update requests a fresh download. |
+| **Download source** | Sets the preferred source. Fallbacks do not overwrite this preference. The next update requests a fresh download. |
 | **Trust official downloads for Growtopia only** | Changes the Growtopia-specific quarantine preference after confirmation. |
 | **Use Personal Folder** | Sets the game target to `~/Applications/Growtopia.app`; install it with the next update action. |
 | **Restore Previous** | Restores and opens the saved previous game after confirmation. |
@@ -47,7 +47,7 @@ The updater downloads from the two configured official HTTPS entry points. It ve
 
 The optional Growtopia-only trust setting removes quarantine from staged Growtopia updates. It does not disable Gatekeeper globally, prove an unsigned download is safe, or override all macOS protections.
 
-HTTP headers do not provide a verified latest game version. The UI displays version metadata from an installed or downloaded bundle; that metadata may differ from the version shown inside Growtopia. An unchanged download can be skipped using saved headers and the managed app's fingerprint.
+HTTP headers do not provide a verified latest game version. The UI displays version metadata from an installed or downloaded bundle; that metadata may differ from the version shown inside Growtopia. An unchanged download can be skipped using saved headers and the managed app's fingerprint. An update also tries the other official source before concluding that no newer bundle was obtained. It asks before opening the installed game in that case. **Download Again** explicitly permits a same-version reinstall; it still refuses a numeric downgrade.
 
 The project does not distribute Growtopia itself. Game files are downloaded separately from the selected official source.
 

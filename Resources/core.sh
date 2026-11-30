@@ -26,6 +26,7 @@ ACTIVE_CHILD=
 IN_COMMIT=0
 TARGET=
 SOURCE=cdn
+PREFERRED_SOURCE=cdn
 TRUST=manual
 REMOTE_DATE=
 REMOTE_LENGTH=
@@ -55,6 +56,7 @@ write_info() {
     info_string "$file" installed "$installed"
     info_string "$file" target "$TARGET"
     info_string "$file" source "$SOURCE"
+    info_string "$file" preferredSource "$PREFERRED_SOURCE"
     info_string "$file" trust "$TRUST"
     info_string "$file" remoteLastModified "$REMOTE_DATE"
     info_string "$file" remoteSizeBytes "$REMOTE_LENGTH"
@@ -149,6 +151,7 @@ load_config() {
     SOURCE=$(read_setting source)
     TRUST=$(read_setting trust)
     [[ "$SOURCE" = cdn || "$SOURCE" = website ]] || SOURCE=cdn
+    PREFERRED_SOURCE=$SOURCE
     LAST_CHECK=$(read_setting "$SOURCE.last-check")
     if [[ -z "$TARGET" ]]; then
         if [[ -d /Applications/Growtopia.app && ! -L /Applications/Growtopia.app && -w /Applications ]]; then
@@ -183,14 +186,25 @@ header_value() {
     /usr/bin/awk -v key="$2" 'tolower($0) ~ "^" key ":" {sub(/^[^:]*:[ \t]*/, ""); sub(/\r$/, ""); value=$0} END {print value}' "$1"
 }
 
-probe_remote() {
-    local code location count=0
-    FETCH_URL="$(official_url)?gtlauncher=$(/bin/date +%s)"
+probe_url() {
+    local code location count=0 method=$1 rc
     while :; do
         allowed_url "$FETCH_URL" || return 1
-        code=$("$CURL" --disable --silent --show-error --head --proto '=https' --connect-timeout 12 --max-time 25 --max-filesize 1073741824 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' -D "$WORK/headers" -o /dev/null -w '%{http_code}' "$FETCH_URL") || return 1
+        rc=0
+        if [[ "$method" = HEAD ]]; then
+            code=$("$CURL" --disable --silent --show-error --head --proto '=https' --connect-timeout 12 --max-time 25 --max-filesize 1073741824 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' -D "$WORK/headers" -o /dev/null -w '%{http_code}' "$FETCH_URL") || rc=$?
+        else
+            # Close the output pipe after one byte as well as setting curl's
+            # limit: older macOS curl only enforces that limit with a known size.
+            "$CURL" --disable --silent --show-error --range 0-0 --max-filesize 1 --proto '=https' --connect-timeout 12 --max-time 25 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' -D "$WORK/headers" -o - "$FETCH_URL" | /usr/bin/head -c 1 > "$WORK/probe-byte" || rc=$?
+            code=$(/usr/bin/awk '/^HTTP\// {code=$2} END {print code}' "$WORK/headers")
+        fi
+        printf 'Source %s: %s %s -> HTTP %s, curl %s\n' "$SOURCE" "$method" "$FETCH_URL" "$code" "$rc"
+        # A Range-ignoring response can hit the size limit or closed byte pipe.
+        [[ "$rc" = 0 || ( "$method" = GET && ( "$rc" = 63 || "$rc" = 23 ) && "$code" = 200 ) ]] || return 1
         case "$code" in
             200) break ;;
+            206) [[ "$method" = GET ]] || return 1; break ;;
             301|302|303|307|308)
                 count=$((count + 1)); [[ "$count" -le 5 ]] || return 1
                 location=$(header_value "$WORK/headers" location)
@@ -203,6 +217,10 @@ probe_remote() {
     done
     REMOTE_DATE=$(header_value "$WORK/headers" last-modified)
     REMOTE_LENGTH=$(header_value "$WORK/headers" content-length)
+    if [[ "$code" = 206 ]]; then
+        REMOTE_LENGTH=$(header_value "$WORK/headers" content-range | /usr/bin/sed -nE 's#^[Bb][Yy][Tt][Ee][Ss] 0-0/([0-9]+)$#\1#p')
+        [[ -n "$REMOTE_LENGTH" ]] || return 1
+    fi
     REMOTE_ETAG=$(header_value "$WORK/headers" etag)
     [[ "$REMOTE_LENGTH" =~ ^[0-9]+$ ]] || REMOTE_LENGTH=
     [[ -z "$REMOTE_LENGTH" || "$REMOTE_LENGTH" -le 1073741824 ]] || return 1
@@ -210,9 +228,28 @@ probe_remote() {
     write_setting "$SOURCE.last-check" "$LAST_CHECK"
 }
 
+probe_remote() {
+    local base
+    REMOTE_DATE=; REMOTE_LENGTH=; REMOTE_ETAG=; LAST_CHECK=
+    base=$(official_url)
+    FETCH_URL="$base?gtlauncher=$(/bin/date +%s)"
+    if probe_url HEAD; then return 0; fi
+    cancel_check
+    # Some website/CDN rules reject cache-busting queries or HEAD requests.
+    FETCH_URL=$base
+    if probe_url HEAD; then return 0; fi
+    cancel_check
+    FETCH_URL=$base
+    probe_url GET
+}
+
+other_source() {
+    if [[ "$1" = cdn ]]; then printf website; else printf cdn; fi
+}
+
 download_dmg() {
     status 'Downloading official Growtopia DMG...'
-    # Redirects were resolved and allowlisted by HEAD. Refuse changed redirects.
+    # Redirects were resolved and allowlisted by the probe. Refuse changed redirects.
     "$CURL" --disable --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 900 --retry 2 --retry-delay 2 --max-filesize 1073741824 -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' -o "$WORK/Growtopia.dmg.part" -w '%{http_code}' "$FETCH_URL" > "$WORK/download-code" &
     ACTIVE_CHILD=$!
     while kill -0 "$ACTIVE_CHILD" 2>/dev/null; do
@@ -227,10 +264,9 @@ download_dmg() {
         fi
         /bin/sleep 1
     done
-    if ! wait "$ACTIVE_CHILD"; then ACTIVE_CHILD=; fail 'The download failed. Your installed game was kept. Check your connection or change the download source in Settings.'; fi
+    if ! wait "$ACTIVE_CHILD"; then ACTIVE_CHILD=; status 'The download failed; checking the other official source.'; return 1; fi
     ACTIVE_CHILD=
-    [[ "$(cat "$WORK/download-code")" = 200 ]] || fail 'The download URL changed or returned an unexpected response. Your installed game was kept.'
-    [[ -s "$WORK/Growtopia.dmg.part" ]] || fail 'The official server returned an empty download.'
+    [[ "$(cat "$WORK/download-code")" = 200 && -s "$WORK/Growtopia.dmg.part" ]] || { status 'The download returned an unexpected or empty response.'; return 1; }
     mv "$WORK/Growtopia.dmg.part" "$WORK/Growtopia.dmg"
     progress 100
 }
@@ -320,9 +356,6 @@ inspect_app() {
     fi
     pinned_team=$(read_setting team-id)
     [[ -z "$pinned_team" || "$pinned_team" = "$NEW_TEAM" ]] || fail 'The Growtopia signing team changed or disappeared. Refusing this build; the previous game was kept.'
-    local old_version
-    old_version=$(plist_value "$TARGET" CFBundleShortVersionString || true)
-    if version_is_lower "$NEW_VERSION" "$old_version"; then fail "The official download reports version $NEW_VERSION, below your installed $old_version. Try the other official source in Settings; no downgrade was performed."; fi
 }
 
 apply_trust() {
@@ -400,34 +433,26 @@ finish_update() {
 }
 
 inspect_remote() {
+    local candidate
     cancel_check
     status 'Checking the official Growtopia download...'
-    if ! probe_remote; then
-        DOWNLOAD_STATE=unreachable
-        write_info
-        fail 'Could not reach the selected official download. Check your connection or switch download source.'
-    fi
-    if cache_matches; then DOWNLOAD_STATE=unchanged; else DOWNLOAD_STATE=changed; fi
+    for candidate in "$PREFERRED_SOURCE" "$(other_source "$PREFERRED_SOURCE")"; do
+        SOURCE=$candidate
+        if probe_remote; then
+            if cache_matches; then DOWNLOAD_STATE=unchanged; else DOWNLOAD_STATE=changed; fi
+            write_info
+            status "Download check complete ($SOURCE). The game version is only known after downloading the DMG."
+            return
+        fi
+        cancel_check
+        status 'Source unavailable; trying the other official download...'
+    done
+    DOWNLOAD_STATE=unreachable
     write_info
-    status 'Download check complete. The online bundle version is only known after downloading the DMG.'
+    fail 'Neither official download could be reached. Your installed game was kept. Open Log for the HTTP and connection errors.'
 }
 
-update_and_play() {
-    ensure_not_running
-    cancel_check
-    status 'Checking the official Growtopia download...'
-    if ! probe_remote; then
-        DOWNLOAD_STATE=unreachable
-        write_info
-        case "$MODE" in update|fresh) fail 'Could not reach the official download. Try again or switch the download source.' ;; esac
-        if [[ -d "$TARGET" ]]; then dialog offline 'Could not check the official download. Your installed game was kept. You can launch it now, or try the other official download source in Launcher Settings.' >/dev/null || exit 0; launch_game; return; fi
-        fail 'Could not reach the official download. Try again or switch the source in Growtopia Launcher Settings.'
-    fi
-    cancel_check
-    if cache_matches; then DOWNLOAD_STATE=unchanged; status 'Official download metadata is unchanged.'; finish_update; return; fi
-    DOWNLOAD_STATE=changed
-    write_info
-    download_dmg
+stage_download() {
     rm -f "$RUN_DIR/progress"
     cancel_check
     status 'Verifying disk image integrity...'
@@ -444,12 +469,76 @@ update_and_play() {
     inspect_app "$STAGE/Growtopia.app"
     cancel_check
     status "Downloaded bundle version: ${NEW_VERSION:-not provided}; signing team: ${NEW_TEAM:-not publisher-verified}."
-    apply_trust "$STAGE/Growtopia.app"
-    cancel_check
-    status 'Installing Growtopia and keeping one previous version...'
-    commit_stage
-    remember_download
-    finish_update
+}
+
+discard_candidate() {
+    if [[ -n "$MOUNT" ]]; then
+        "$HDIUTIL" detach "$MOUNT" -quiet || "$HDIUTIL" detach "$MOUNT" -force -quiet || fail 'Could not unmount the previous download.'
+        MOUNT=
+    fi
+    if [[ -n "$STAGE" ]]; then rm -rf "$STAGE"; STAGE=; fi
+    rm -f "$WORK/Growtopia.dmg" "$WORK/Growtopia.dmg.part" "$RUN_DIR/progress"
+    rmdir "$WORK/mount" 2>/dev/null || true
+}
+
+update_and_play() {
+    local candidate old_version reached=0 inspected=0
+    old_version=$(plist_value "$TARGET" CFBundleShortVersionString || true)
+    [[ -n "$old_version" ]] || old_version=$(plist_value "$TARGET" CFBundleVersion || true)
+    ensure_not_running
+    for candidate in "$PREFERRED_SOURCE" "$(other_source "$PREFERRED_SOURCE")"; do
+        cancel_check
+        SOURCE=$candidate; NEW_VERSION=
+        status "Checking the official Growtopia download ($SOURCE)..."
+        if ! probe_remote; then continue; fi
+        reached=1
+        cancel_check
+        if cache_matches; then
+            status "The $SOURCE download metadata matches the installed game; checking the other source."
+            inspected=1
+            continue
+        fi
+        DOWNLOAD_STATE=changed
+        write_info
+        if ! download_dmg; then discard_candidate; continue; fi
+        stage_download
+        inspected=1
+        if [[ -d "$TARGET" ]] && version_is_lower "$NEW_VERSION" "$old_version"; then
+            status "The $SOURCE bundle reports $NEW_VERSION, below installed $old_version; skipping it."
+            discard_candidate
+            continue
+        fi
+        if [[ -d "$TARGET" && "$MODE" != fresh ]] && ! version_is_lower "$old_version" "$NEW_VERSION"; then
+            status "The $SOURCE bundle reports ${NEW_VERSION:-no version}; no newer version than $old_version was confirmed."
+            discard_candidate
+            continue
+        fi
+        apply_trust "$STAGE/Growtopia.app"
+        cancel_check
+        status 'Installing Growtopia and keeping one previous version...'
+        commit_stage
+        remember_download
+        finish_update
+        return
+    done
+    if [[ "$inspected" = 1 ]]; then
+        DOWNLOAD_STATE=no-newer
+        status "Neither source supplied a confirmed newer build than ${old_version:-the installed game}. Your game was kept. Download Again permits an explicit same-version reinstall."
+        write_info
+        if [[ "$MODE" = play && -d "$TARGET" ]]; then
+            dialog offline "No newer Growtopia build could be obtained from the two official sources. Your installed ${old_version:-game} was kept. A source may be unavailable or still publishing an older build. Launch the installed game anyway?" >/dev/null || return 0
+            launch_game
+        fi
+        return
+    fi
+    DOWNLOAD_STATE=unreachable
+    write_info
+    if [[ "$MODE" = play && -d "$TARGET" ]]; then
+        dialog offline 'Neither official source could provide a download. Your installed game was kept. Open Log for the HTTP and connection errors. Launch the installed game anyway?' >/dev/null || return 0
+        launch_game
+        return
+    fi
+    fail "Neither official source could provide a download (reachable sources: $reached). Your installed game was kept. Open Log for details."
 }
 
 restore_previous() {
@@ -459,13 +548,8 @@ restore_previous() {
     dialog restore 'Restore the previous installed Growtopia version? The current version will become the rollback copy. The game server may refuse an older client. This will not launch a fresh update check.' >/dev/null || return 0
     STAGE=$(mktemp -d "${TARGET%/*}/.growtopia-stage.XXXXXX")
     "$DITTO" --noqtn "$backup" "$STAGE/Growtopia.app"
-    # Rollback is explicitly requested; do not reject its lower version.
-    local current="$TARGET" temp_version
-    temp_version=$(plist_value "$backup" CFBundleShortVersionString || true)
-    # Validate structure/signature against pins while bypassing only version order.
-    TARGET="$STAGE/nonexistent.app"
+    # Explicit rollback validates structure/signature without the update version gate.
     inspect_app "$STAGE/Growtopia.app"
-    TARGET="$current"
     apply_trust "$STAGE/Growtopia.app"
     commit_stage
     rm -f "$STATE/cdn.fingerprint" "$STATE/website.fingerprint"
@@ -480,6 +564,7 @@ show_settings() {
         'Download Source')
             choice=$(dialog source 'Choose one of the two official Mac download entry points. The launcher does not guess which one is newer. Changing the source forces a fresh download on next launch.') || return 0
             if [[ "$choice" = 'Website Beta' ]]; then SOURCE=website; else SOURCE=cdn; fi
+            PREFERRED_SOURCE=$SOURCE
             write_setting source "$SOURCE"; touch "$STATE/force-fresh"
             ;;
         More)
@@ -530,7 +615,7 @@ main() {
         trust-official) TRUST=official; write_setting trust "$TRUST"; touch "$STATE/force-fresh"; status 'Growtopia-only trust enabled.' ;;
         trust-manual) TRUST=manual; write_setting trust "$TRUST"; touch "$STATE/force-fresh"; status 'Normal macOS first-open checks enabled.' ;;
         source-cdn|source-website)
-            SOURCE=${MODE#source-}; write_setting source "$SOURCE"; LAST_CHECK=$(read_setting "$SOURCE.last-check"); touch "$STATE/force-fresh"
+            SOURCE=${MODE#source-}; PREFERRED_SOURCE=$SOURCE; write_setting source "$SOURCE"; LAST_CHECK=$(read_setting "$SOURCE.last-check"); touch "$STATE/force-fresh"
             status 'Download source saved. Run Check for Updates or Install / Update next.'
             ;;
         personal-target)

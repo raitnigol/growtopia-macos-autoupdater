@@ -25,13 +25,14 @@ Review a crash report before posting it. Remove private paths or identifiers you
 
 ## The game still says “Update Required”
 
-1. Quit Growtopia.
-2. Click **Download Again** and let installation finish.
-3. Click **Launch Installed**.
-4. If the game is still old, choose the other download source and run **Update & Play**.
-5. Compare the version inside the game with the version required by its server.
+1. Quit Growtopia and use **Update & Play** in launcher 2.1.1 or later.
+2. The launcher tries the other official source if the preferred source is unavailable, unchanged, or provides no confirmed version increase.
+3. If neither provides a newer bundle, the installed game is kept and the window says **No newer version obtained**. It asks before opening that installed game.
+4. Use **Open Log** to see each source's HTTP/curl result and the downloaded bundle version. Compare that with the version actually required by the game server.
 
-HTTP headers do not establish the online game version. Ubisoft's source may still serve an older payload, and the bundle metadata may differ from the version displayed in-game. The updater cannot supply a release that its configured sources are not publishing.
+**Download Again** permits an explicit same-version reinstall, for repair or when bundle metadata may be stale. It does not make an old official download into a newer release. Numeric downgrades are still skipped.
+
+HTTP headers do not establish the online game version. Ubisoft's sources may still serve an older payload, and bundle metadata can differ from the version displayed in-game. No successful real installation of 5.62 has been verified for this launcher release.
 
 ## “Growtopia is running”
 
@@ -45,7 +46,9 @@ Use the launcher's **Launch Installed** or **Update & Play** control to open the
 
 ## The download fails or the source is unavailable
 
-Check your internet connection and try the other source in the source menu. A source change takes effect on the next update action.
+Version 2.1.1 retries the canonical URL when a cache-busting query fails, then uses a bounded one-byte GET probe if HEAD is rejected. Redirects remain restricted to the configured official HTTPS hosts. If that source still fails, it tries the other official source automatically.
+
+The source menu is your saved preference; automatic fallback does not overwrite it. The Official Download card identifies the source actually checked. Open Log includes the URL, method, HTTP status and curl exit code for each attempt. A source change takes effect on the next update action.
 
 **Launch Installed** opens the managed game without contacting the download server. It cannot make an old client acceptable to the game server.
 

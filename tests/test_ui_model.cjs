@@ -55,4 +55,10 @@ function model(){
  assert.deepEqual(content.frame,{x:0,y:0,w:386,h:120});
  assert.equal(created.wantsLayer,undefined);assert.equal(created.layer,undefined);
 }
-console.log('6 UI behavior checks passed');
+{
+ const c=model();c.renderInfo({source:'cdn',preferredSource:'website',downloadState:'no-newer'});
+ assert.equal(c.GT.views.source.selected,1);
+ assert.equal(c.GT.views.remoteDetail.stringValue,'In-game Ubisoft CDN');
+ assert.equal(c.GT.views.remote.stringValue,'No newer version obtained');
+}
+console.log('7 UI behavior checks passed');

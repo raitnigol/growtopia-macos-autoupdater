@@ -115,10 +115,17 @@ write_setting cdn.length 1234
 write_setting cdn.etag '"gui"'
 write_setting cdn.fingerprint "$(fingerprint "$TARGET")"
 '''
+        # Both cached sources match the installed game: no fake update success.
+        extra += '''
+write_setting website.date 'Wed, 04 Nov 2026 10:00:00 GMT'
+write_setting website.length 1234
+write_setting website.etag '\"gui\"'
+write_setting website.fingerprint "$(fingerprint "$TARGET")"
+'''
         info = self.shell('update', extra)
-        self.assertEqual(self.calls.read_text(), 'head\n')
-        self.assertEqual(info['downloadState'], 'unchanged')
-        self.assertIn('Click Launch Installed', (self.run / 'status').read_text())
+        self.assertEqual(self.calls.read_text(), 'head\nhead\n')
+        self.assertEqual(info['downloadState'], 'no-newer')
+        self.assertIn('Your game was kept', (self.run / 'status').read_text())
 
     def test_source_choice_is_saved_without_network_or_launch(self):
         info = self.shell('source-website')
